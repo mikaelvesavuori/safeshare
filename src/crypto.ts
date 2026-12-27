@@ -15,6 +15,7 @@ import {
   base64UrlToString,
   bytesToBase64,
   bytesToBase64Url,
+  bytesToHex,
   stringToBase64Url,
 } from "./encoding.ts";
 import { PBKDF2_HASH_BYTES, PBKDF2_ITERATIONS, PBKDF2_SALT_BYTES } from "./env.ts";
@@ -23,29 +24,36 @@ import { PBKDF2_HASH_BYTES, PBKDF2_ITERATIONS, PBKDF2_SALT_BYTES } from "./env.t
 export interface PasswordHash {
   hash: string;
   salt: string;
+  /** PBKDF2 iteration count used to derive `hash`; stored so legacy hashes stay verifiable. */
+  iterations: number;
 }
 
-/** Hash a password with PBKDF2 (SHA-256), returning base64 hash + salt. */
+/** Hash a password with PBKDF2 (SHA-256), returning base64 hash + salt + iteration count. */
 export async function hashPassword(password: string): Promise<PasswordHash> {
   const salt = crypto.getRandomValues(new Uint8Array(PBKDF2_SALT_BYTES));
-  const hash = await derivePbkdf2Bits(password, salt, PBKDF2_HASH_BYTES * 8);
-  return { hash: bytesToBase64(hash), salt: bytesToBase64(salt) };
+  const hash = await derivePbkdf2Bits(password, salt, PBKDF2_ITERATIONS, PBKDF2_HASH_BYTES * 8);
+  return { hash: bytesToBase64(hash), salt: bytesToBase64(salt), iterations: PBKDF2_ITERATIONS };
 }
 
-/** Verify a password against a stored PBKDF2 hash + salt, constant-time on the digest. */
+/**
+ * Verify a password against a stored PBKDF2 hash + salt, constant-time on the digest.
+ * Pass the iteration count recorded with the hash; defaults to the current parameter set.
+ */
 export async function verifyPassword(
   password: string,
   storedHash: string,
   storedSalt: string,
+  iterations: number = PBKDF2_ITERATIONS,
 ): Promise<boolean> {
   const salt = base64ToBytes(storedSalt);
-  const hash = await derivePbkdf2Bits(password, salt, PBKDF2_HASH_BYTES * 8);
+  const hash = await derivePbkdf2Bits(password, salt, iterations, PBKDF2_HASH_BYTES * 8);
   return constantTimeEqual(bytesToBase64(hash), storedHash);
 }
 
 async function derivePbkdf2Bits(
   password: string,
   salt: Uint8Array,
+  iterations: number,
   bits: number,
 ): Promise<Uint8Array> {
   const keyMaterial = await crypto.subtle.importKey(
@@ -56,7 +64,7 @@ async function derivePbkdf2Bits(
     ["deriveBits"],
   );
   const derived = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
     keyMaterial,
     bits,
   );
@@ -134,4 +142,19 @@ export function constantTimeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+/**
+ * Constant-time equality for secrets of arbitrary length. Both sides are
+ * SHA-256 hashed first so the comparison runs on fixed-length digests and
+ * does not leak the secret's length via early return.
+ */
+export async function secretEqual(a: string, b: string): Promise<boolean> {
+  const [digestA, digestB] = await Promise.all([sha256(a), sha256(b)]);
+  return constantTimeEqual(bytesToHex(digestA), bytesToHex(digestB));
+}
+
+async function sha256(value: string): Promise<Uint8Array> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return new Uint8Array(digest);
 }

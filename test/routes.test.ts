@@ -2,6 +2,7 @@ import { reset } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/crypto.ts";
+import { PBKDF2_ITERATIONS } from "../src/env.ts";
 import { putShare, type ShareRecord } from "../src/kv.ts";
 
 afterEach(async () => {
@@ -27,6 +28,7 @@ function makeRecord(overrides: Partial<ShareRecord> = {}): ShareRecord {
     createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     key: null,
+    passwordIterations: PBKDF2_ITERATIONS,
     ...overrides,
   };
 }
@@ -62,6 +64,11 @@ describe("GET /:id (share page)", () => {
 
   it("returns 404 for a missing share", async () => {
     const res = await fetchWorker("/nonexistent");
+    expect(res.status).toBe(404);
+  });
+
+  it("rejects malformed share ids without hitting storage", async () => {
+    const res = await fetchWorker("/INVALID%21");
     expect(res.status).toBe(404);
   });
 
@@ -128,5 +135,31 @@ describe("POST /:id/verify (password)", () => {
       body: JSON.stringify({ password: "" }),
     });
     expect(res.status).toBe(401);
+  });
+
+  it("returns 404 for an invalid share id", async () => {
+    const res = await fetchWorker("/INVALID%21/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "x" }),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("rate limits repeated verify attempts", async () => {
+    const { hash, salt } = await hashPassword("s3cret");
+    await putShare(env.SHARES, makeRecord({ passwordHash: hash, passwordSalt: salt }), 3600);
+
+    const attempt = (): Promise<Response> =>
+      fetchWorker("/test-id/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "wrong" }),
+      });
+
+    for (let i = 0; i < 10; i++) {
+      expect((await attempt()).status).toBe(401);
+    }
+    expect((await attempt()).status).toBe(429);
   });
 });

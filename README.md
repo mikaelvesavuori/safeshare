@@ -23,9 +23,12 @@ Inspired by [Wormhole.app](https://wormhole.app) and [1time.io](https://1time.io
    browser. An optional password is a server-side PBKDF2 gate for when the URL leaks.
 
 There is a **short-URL mode** for when the full link is impractical: the key is stored
-on the server (in KV) and the link is an 8-character slug. This is **not end-to-end
-encrypted** — a server compromise can decrypt the file. Pair it with a password and
-one-time download to limit exposure. Use it only when convenience matters more than E2E.
+on the server (in KV) and the link is an 8-character, memorable slug. Memorable ids are
+a deliberate trade-off, not an accident — they are not unguessable, so the server applies
+best-effort per-IP rate limiting on download and password verify to blunt enumeration.
+Short-URL mode is **not end-to-end encrypted** — a server compromise can decrypt the
+file. Always pair it with a password and one-time download. Use it only when convenience
+matters more than E2E.
 
 ## Features
 
@@ -35,6 +38,10 @@ one-time download to limit exposure. Use it only when convenience matters more t
 - Optional password gate (PBKDF2 via WebCrypto)
 - Automatic expiry via KV TTL (1 hour / 1 day / 7 days / never)
 - Hardened security headers and strict CSP on every response
+- UI in the molnos lineage — near-black paper, hairlines, white-fill primary actions,
+  `light`/`dark` themes (toggle in the header)
+- Best-effort per-IP rate limiting on upload, download, and password verify
+- Fail-closed upload gate (503 unless `UPLOAD_TOKEN` or explicit `ALLOW_OPEN_UPLOADS=true`)
 - Runs entirely on the Cloudflare free tier
 
 ## Threat model
@@ -50,6 +57,10 @@ SafeShare protects against:
 
 SafeShare does **not** protect against:
 
+- **Short-URL mode with memorable slugs** — the key is stored server-side in KV and the
+  slug is memorable by design, not unguessable. Anyone who guesses it opens the file, and
+  every successful request consumes a one-time download. Rate limiting blunts but does not
+  prevent this; always pair short URLs with a password and an expiry.
 - **Server compromise in short-URL mode** — the key is stored in KV, so a compromised
   server (or a server-side breach) can decrypt the file. A password limits this to
   attackers who also have the password.
@@ -92,9 +103,14 @@ npm run dev           # local dev on http://localhost:8787
 ## Limits
 
 - E2E uploads are capped at 100 MB (browser SubtleCrypto buffers the whole plaintext).
-- One-time download is a KV counter increment performed before streaming. There is a
-  narrow millisecond race under truly concurrent requests. For mathematical atomicity,
-  upgrade to D1 or a Durable Object.
+- One-time download is a KV counter increment performed before streaming (after the R2
+  object is confirmed to exist). There is a race window under truly concurrent requests,
+  so the one-time guarantee does not hold there; for mathematical atomicity, upgrade to
+  D1 or a Durable Object. A dropped connection still consumes a download.
+- Memorable 8-char slugs are not unguessable; enumeration is only blunted by rate
+  limiting. Prefer the full URL, pair short URLs with a password and expiry.
+- Rate limiting is best-effort (KV fixed windows, per-IP, eventually consistent) — it
+  blunts abuse, it does not enforce quotas or stop distributed rotation.
 - KV metadata auto-expires via TTL. Orphaned R2 blobs from never-accessed shares are the
   gap; add an R2 lifecycle rule to sweep them:
   `wrangler r2 bucket lifecycle add safeshare --prefix "" --expire-days 8`
@@ -106,7 +122,8 @@ npm run dev           # local dev on http://localhost:8787
 | `SHARES` (KV) | Share metadata; entries carry a TTL matching their expiry |
 | `BUCKET` (R2) | Ciphertext blobs |
 | `TOKEN_SECRET` (secret) | HMAC key for short-lived download capability tokens |
-| `UPLOAD_TOKEN` (optional secret) | If set, `POST /api/upload` requires it in `x-upload-token` |
+| `UPLOAD_TOKEN` (secret) | `POST /api/upload` requires this value in `x-upload-token` |
+| `ALLOW_OPEN_UPLOADS` | Set to `"true"` to allow anonymous uploads when no `UPLOAD_TOKEN` is set; otherwise uploads return 503 |
 
 ## Contributing
 

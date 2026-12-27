@@ -6,7 +6,7 @@
  */
 
 import type { Context } from "hono";
-import { hashPassword } from "../crypto.ts";
+import { hashPassword, secretEqual } from "../crypto.ts";
 import { base64ToBytes, bytesToBase64 } from "../encoding.ts";
 import type { Env } from "../env.ts";
 import {
@@ -15,10 +15,21 @@ import {
   DEFAULT_MAX_DOWNLOADS,
   MAX_ENCRYPTED_BYTES,
   MAX_MAX_DOWNLOADS,
+  UPLOAD_RATE_LIMIT,
+  UPLOAD_RATE_LIMIT_WINDOW_SECONDS,
 } from "../env.ts";
-import { badRequest, isSafeShareError, unauthorized, uploadTooLarge } from "../errors.ts";
+import {
+  badRequest,
+  internal,
+  isSafeShareError,
+  rateLimited,
+  unauthorized,
+  uploadsDisabled,
+  uploadTooLarge,
+} from "../errors.ts";
 import { errorResponse, jsonResponse } from "../http.ts";
-import { generateShareId, putShare, r2KeyFor, type ShareRecord } from "../kv.ts";
+import { generateShareId, getShare, putShare, r2KeyFor, type ShareRecord } from "../kv.ts";
+import { checkRateLimit } from "../ratelimit.ts";
 
 const META_CIPHER_MAX_BYTES = 8192;
 const PASSWORD_MAX_LENGTH = 1000;
@@ -47,6 +58,7 @@ function isFile(value: unknown): value is File {
 }
 
 function parseInteger(raw: string, fallback: number, min: number, max: number): number {
+  if (!/^\d+$/.test(raw)) return fallback;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
@@ -76,9 +88,15 @@ function parseUpload(fields: Record<string, unknown>): ParsedUpload {
 
   const sizeRaw = fields.size;
   if (!isString(sizeRaw)) throw badRequest("Missing plaintext size.");
+  if (!/^\d+$/.test(sizeRaw)) throw badRequest("Invalid plaintext size.");
   const sizeBytes = Number.parseInt(sizeRaw, 10);
-  if (!Number.isFinite(sizeBytes) || sizeBytes < 0 || sizeBytes > MAX_ENCRYPTED_BYTES) {
+  if (!Number.isFinite(sizeBytes) || sizeBytes > MAX_ENCRYPTED_BYTES) {
     throw badRequest("Invalid plaintext size.");
+  }
+  // AES-GCM ciphertext is exactly plaintext + 16-byte tag, so the claimed
+  // plaintext size can never exceed ciphertext minus the tag.
+  if (sizeBytes > Math.max(0, file.size - 16)) {
+    throw badRequest("Plaintext size exceeds the encrypted payload.");
   }
 
   const passwordRaw = fields.password;
@@ -90,7 +108,9 @@ function parseUpload(fields: Record<string, unknown>): ParsedUpload {
   const maxDownloads = parseInteger(maxDownloadsRaw, DEFAULT_MAX_DOWNLOADS, 1, MAX_MAX_DOWNLOADS);
 
   const expiresInRaw = isString(fields.expiresIn) ? fields.expiresIn : "";
-  const expiresInParsed = Number.parseInt(expiresInRaw, 10);
+  const expiresInParsed = /^\d+$/.test(expiresInRaw)
+    ? Number.parseInt(expiresInRaw, 10)
+    : Number.NaN;
   const expiresIn =
     Number.isFinite(expiresInParsed) && ALLOWED_EXPIRES_IN_SECONDS.has(expiresInParsed)
       ? expiresInParsed
@@ -116,9 +136,27 @@ function parseUpload(fields: Record<string, unknown>): ParsedUpload {
 export async function uploadFile(c: AppContext): Promise<Response> {
   const env = c.env;
 
+  // Uploads fail closed: without an upload gate or an explicit opt-in, refuse.
   if (env.UPLOAD_TOKEN !== undefined && env.UPLOAD_TOKEN.length > 0) {
     const sent = c.req.header("x-upload-token");
-    if (sent !== env.UPLOAD_TOKEN) return errorResponse(unauthorized());
+    if (sent === undefined || !(await secretEqual(sent, env.UPLOAD_TOKEN))) {
+      return errorResponse(unauthorized());
+    }
+  } else if (env.ALLOW_OPEN_UPLOADS !== "true") {
+    return errorResponse(uploadsDisabled());
+  }
+
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  if (
+    !(await checkRateLimit(
+      env.SHARES,
+      "upload",
+      ip,
+      UPLOAD_RATE_LIMIT,
+      UPLOAD_RATE_LIMIT_WINDOW_SECONDS,
+    ))
+  ) {
+    return errorResponse(rateLimited());
   }
 
   let parsed: ParsedUpload;
@@ -131,15 +169,27 @@ export async function uploadFile(c: AppContext): Promise<Response> {
   }
 
   const metaCipher = bytesToBase64(new Uint8Array(await parsed.meta.arrayBuffer()));
-  const id = generateShareId();
+
+  // Memorable 8-char ids collide measurably, so probe for an existing record and retry.
+  let id: string | null = null;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateShareId();
+    if ((await getShare(env.SHARES, candidate)) === null) {
+      id = candidate;
+      break;
+    }
+  }
+  if (id === null) return errorResponse(internal("Could not allocate a share id. Try again."));
   const r2Key = r2KeyFor(id);
 
   let passwordHash: string | null = null;
   let passwordSalt: string | null = null;
+  let passwordIterations: number | undefined;
   if (parsed.password !== null) {
     const hashed = await hashPassword(parsed.password);
     passwordHash = hashed.hash;
     passwordSalt = hashed.salt;
+    passwordIterations = hashed.iterations;
   }
 
   const now = Date.now();
@@ -152,7 +202,7 @@ export async function uploadFile(c: AppContext): Promise<Response> {
       httpMetadata: { contentType: "application/octet-stream" },
     });
   } catch {
-    return errorResponse(badRequest("Failed to store the encrypted file."));
+    return errorResponse(internal("Failed to store the encrypted file."));
   }
 
   const record: ShareRecord = {
@@ -164,6 +214,7 @@ export async function uploadFile(c: AppContext): Promise<Response> {
     fileIv: parsed.fileIv,
     passwordHash,
     passwordSalt,
+    ...(passwordIterations !== undefined ? { passwordIterations } : {}),
     maxDownloads: parsed.maxDownloads,
     downloadCount: 0,
     createdAt: new Date(now).toISOString(),
@@ -175,7 +226,7 @@ export async function uploadFile(c: AppContext): Promise<Response> {
     await putShare(env.SHARES, record, ttlSeconds);
   } catch {
     c.executionCtx.waitUntil(env.BUCKET.delete(r2Key));
-    return errorResponse(badRequest("Failed to store share metadata."));
+    return errorResponse(internal("Failed to store share metadata."));
   }
 
   const origin = new URL(c.req.url).origin;

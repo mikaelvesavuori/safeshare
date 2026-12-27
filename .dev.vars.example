@@ -5,5 +5,7 @@
 # Secret used to sign download capability tokens (HMAC-SHA256). Any random 32+ byte string.
 TOKEN_SECRET = "dev-only-change-me-to-a-long-random-string"
 
-# Optional: if set, POST /api/upload requires this value in the `x-upload-token` header.
+# POST /api/upload fails closed: it returns 503 unless you either set UPLOAD_TOKEN
+# (required in the `x-upload-token` header) or explicitly opt into open uploads.
 # UPLOAD_TOKEN = "let-me-upload"
+# ALLOW_OPEN_UPLOADS = "true"

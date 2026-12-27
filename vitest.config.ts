@@ -8,6 +8,7 @@ export default defineConfig({
       miniflare: {
         bindings: {
           TOKEN_SECRET: "test-secret-for-vitest-only-32-bytes-long",
+          ALLOW_OPEN_UPLOADS: "true",
         },
       },
     }),

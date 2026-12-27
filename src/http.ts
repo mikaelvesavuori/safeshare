@@ -13,9 +13,12 @@ export function hardenedHeaders(contentType: string): Headers {
   headers.set("x-frame-options", "DENY");
   headers.set("referrer-policy", "no-referrer");
   headers.set("cache-control", "no-store");
+  headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  headers.set("cross-origin-opener-policy", "same-origin");
   headers.set(
     "content-security-policy",
-    "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; " +
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
       "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; " +
       "script-src 'unsafe-inline'; connect-src 'self'",
   );

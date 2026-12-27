@@ -23,6 +23,8 @@ Always run these before considering work done:
 
 ```sh
 npm install              # first time only
+cp wrangler.example.toml wrangler.toml   # needed for tests/types (gitignored)
+npm run types            # generate worker-configuration.d.ts (required for typecheck)
 npm run lint             # biome check src + test — must pass
 npm run build            # esbuild bundle         — must pass
 npm run typecheck        # tsc --noEmit            — must pass
@@ -57,14 +59,37 @@ wrangler r2 bucket lifecycle add safeshare --prefix "" --expire-days 8
 - SCREAMING_SNAKE_CASE for module constants, camelCase for functions and variables.
 - Typed errors in `src/errors.ts`; user-facing strings in `src/messages.ts` (do not inline them).
 - Security headers (`hardenedHeaders`) on every response; strict CSP.
+- UI follows the molnos lineage (SBOM Lens / molnos.cloud / Hertz to Pitch): near-black
+  paper (#06070a) or warm paper light, monochrome ink, hairlines, white/ink-fill
+  primary actions with bordered-ghost secondary, semantic color only for status,
+  `light-dark()` theme resolution via `data-theme` on `<html>`. Keep new markup in this
+  idiom (wordmark header, hero type, hairline panel, footer fine print).
 - No comments unless something is genuinely non-self-evident. JSDoc on public functions.
 - Never commit secrets. Use `.dev.vars` (gitignored) locally and `wrangler secret` in prod.
 
 ## Known limitations (by design, for "tiny")
 
 - KV has no transactions. One-time download is enforced by incrementing `downloadCount`
-  in KV before streaming and (for `maxDownloads === 1`) deleting the R2 object after the
-  stream. There is a narrow millisecond-level race on concurrent requests; for true
-  atomicity, upgrade to D1 (transactional UPDATE ... RETURNING) or a Durable Object.
+  in KV before streaming (after the R2 object is confirmed to exist) and, for
+  `maxDownloads === 1`, deleting the R2 object and clearing any server-stored decryption
+  key after the stream. Under truly concurrent requests the one-time guarantee does not
+  hold — two requests can both pass the count check. For real atomicity, upgrade to D1
+  (transactional UPDATE ... WHERE downloadCount < maxDownloads RETURNING) or a Durable
+  Object. Also note: a download is consumed when it is served, not when the client
+  finishes receiving, so a dropped connection still spends one download.
+- Share ids are memorable 8-character hex slugs BY DESIGN. They are not unguessable.
+  Enumeration is blunted, not prevented, by per-IP KV rate limiting (fixed window,
+  best-effort, eventually consistent) on upload, verify, and download. Short-URL mode
+  plus a memorable id means anyone who guesses the id opens the file — always pair it
+  with a password.
+- `POST /api/upload` fails closed: without `UPLOAD_TOKEN` it returns 503 unless
+  `ALLOW_OPEN_UPLOADS=true` is set explicitly. Set one or the other deliberately.
+- Password hashing is PBKDF2-SHA-256 at 210k iterations; records created earlier used
+  100k and store their count in `passwordIterations` (records without the field verify
+  against the legacy 100k parameter set).
+- Rate limiting is KV-based and best-effort: fixed windows, read-modify-write races
+  allowed, per-IP (`cf-connecting-ip`) — attackers rotating IPs bypass it. It exists to
+  blunt enumeration and brute force, not to enforce quotas.
+- Download capability tokens travel in the `x-download-token` header, never the URL.
 - Browser SubtleCrypto encrypts the whole plaintext in memory, so E2E uploads are capped
   at MAX_ENCRYPTED_BYTES (100 MB). Larger files would need chunked GCM or plaintext mode.

@@ -6,12 +6,15 @@
 export const Messages = {
   APP_NAME: "SafeShare",
   APP_TAGLINE: "End-to-end encrypted file sharing.",
+  WORDMARK_SUB: "Encrypted file sharing",
+  FILE_DROP_EMPTY: "Click to choose a file",
+  DROP_VEIL: "Drop to share",
   LANDING_HEADING: "Share a file, privately.",
   LANDING_SUBTEXT:
     "Your file is encrypted in your browser. The key lives in the link, which the server never sees.",
   UPLOAD_LABEL_FILE: "Choose a file",
   UPLOAD_LABEL_PASSWORD: "Password (optional)",
-  UPLOAD_LABEL_TOKEN: "Upload token",
+  UPLOAD_LABEL_TOKEN: "Upload token (if required by the server)",
   UPLOAD_LABEL_MAX_DOWNLOADS: "Max downloads",
   UPLOAD_LABEL_EXPIRES_IN: "Expires in",
   UPLOAD_LABEL_SHORT_URL: "Short URL (typeable, not end-to-end encrypted)",

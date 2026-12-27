@@ -17,6 +17,9 @@ export const ErrorCodes = {
   UPLOAD_TOO_LARGE: "UPLOAD_TOO_LARGE",
   BAD_REQUEST: "BAD_REQUEST",
   UNAUTHORIZED: "UNAUTHORIZED",
+  UPLOAD_DISABLED: "UPLOAD_DISABLED",
+  RATE_LIMITED: "RATE_LIMITED",
+  FILE_MISSING: "FILE_MISSING",
   INTERNAL: "INTERNAL",
 } as const;
 
@@ -97,6 +100,30 @@ export function badRequest(detail: string): SafeShareError {
 
 export function unauthorized(): SafeShareError {
   return new SafeShareError(ErrorCodes.UNAUTHORIZED, "Unauthorized.", 401);
+}
+
+export function uploadsDisabled(): SafeShareError {
+  return new SafeShareError(
+    ErrorCodes.UPLOAD_DISABLED,
+    "Uploads are disabled on this server (no upload gate configured).",
+    503,
+  );
+}
+
+export function rateLimited(): SafeShareError {
+  return new SafeShareError(
+    ErrorCodes.RATE_LIMITED,
+    "Too many requests. Please try again later.",
+    429,
+  );
+}
+
+export function fileMissing(): SafeShareError {
+  return new SafeShareError(
+    ErrorCodes.FILE_MISSING,
+    "The encrypted file for this share is missing.",
+    500,
+  );
 }
 
 export function internal(detail = "Something went wrong."): SafeShareError {

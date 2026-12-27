@@ -27,6 +27,8 @@ export interface ShareRecord {
   passwordHash: string | null;
   /** PBKDF2 salt, base64. Null if no password. */
   passwordSalt: string | null;
+  /** PBKDF2 iteration count used for `passwordHash`. Absent on legacy records (treated as 100k). */
+  passwordIterations?: number;
   /** Maximum number of downloads allowed. */
   maxDownloads: number;
   /** Downloads consumed so far. */
@@ -48,6 +50,16 @@ export function generateShareId(): string {
 /** R2 object key for a share id. */
 export function r2KeyFor(id: string): string {
   return `${R2_KEY_PREFIX}${id}`;
+}
+
+/**
+ * Whether a string is a plausible share id: short, lowercase, unambiguous charset.
+ * Rejects anything that could break out of quoted headers or pollute logs.
+ * Note this only gates shape — share ids are memorable by design and are NOT
+ * unguessable; access control comes from the key fragment or the password gate.
+ */
+export function isValidShareId(id: string): boolean {
+  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(id);
 }
 
 /** KV key for a share id. */

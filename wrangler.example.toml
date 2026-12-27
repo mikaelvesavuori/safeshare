@@ -23,5 +23,8 @@ binding = "BUCKET"
 #   wrangler secret put TOKEN_SECRET
 # For local dev, copy .dev.vars.example to .dev.vars and fill in a random value.
 
+# Uploads fail closed: POST /api/upload returns 503 unless UPLOAD_TOKEN is set
+# (sent as the `x-upload-token` header) or you explicitly opt in:
+#   ALLOW_OPEN_UPLOADS = "true"   # (in .dev.vars locally, or as a secret in prod)
 # Optional: gate uploads to yourself by setting UPLOAD_TOKEN and sending it
 # as the `x-upload-token` header on POST /api/upload.

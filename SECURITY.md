@@ -19,9 +19,12 @@ fragment (`#k=...`), which browsers never transmit to the server. The server sto
 only ciphertext and opaque metadata. If you lose the link (including the fragment),
 the file is not recoverable by the server operator.
 
-The optional password is a server-side PBKDF2 gate that protects the download endpoint
-when the URL itself has leaked. It is independent of the end-to-end encryption.
+The optional password is a server-side PBKDF2 gate (210k iterations) that protects the
+download endpoint when the URL itself has leaked. It is independent of the end-to-end
+encryption.
 
-Known limitation: one-time download enforcement relies on a KV counter increment
-performed before streaming. There is a narrow race window under truly concurrent
-requests; for true atomicity, a D1 transaction or Durable Object would be required.
+Known limitations: one-time download enforcement relies on a KV counter increment
+performed before streaming. The one-time guarantee does not hold under truly concurrent
+requests; for true atomicity, a D1 transaction or Durable Object would be required. Share
+slugs are memorable by design and are not unguessable — rate limiting only blunts
+enumeration and brute force.

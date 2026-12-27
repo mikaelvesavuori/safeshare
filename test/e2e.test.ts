@@ -212,7 +212,9 @@ describe("E2E: upload and download with password", () => {
     const tokenValid = await verifyDownloadToken(verifyData.token, id, env.TOKEN_SECRET);
     expect(tokenValid).toBe(true);
 
-    const dlRes = await fetchWorker(`/${id}/download?token=${verifyData.token}`);
+    const dlRes = await fetchWorker(`/${id}/download`, {
+      headers: { "x-download-token": verifyData.token },
+    });
     expect(dlRes.status).toBe(200);
     const cipherBuf = await dlRes.arrayBuffer();
 
@@ -249,6 +251,15 @@ describe("E2E: upload validation", () => {
     const plaintext = new TextEncoder().encode("test");
     const { formData } = await encryptShare("test.txt", "text/plain", plaintext);
     formData.append("iv", "short");
+
+    const res = await fetchWorker("/api/upload", { method: "POST", body: formData });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects an upload whose claimed plaintext size exceeds the ciphertext", async () => {
+    const plaintext = new TextEncoder().encode("hi");
+    const { formData } = await encryptShare("tiny.txt", "text/plain", plaintext);
+    formData.set("size", "900");
 
     const res = await fetchWorker("/api/upload", { method: "POST", body: formData });
     expect(res.status).toBe(400);

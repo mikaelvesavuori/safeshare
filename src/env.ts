@@ -10,8 +10,10 @@ export interface Env {
   BUCKET: R2Bucket;
   /** HMAC secret used to sign short-lived download capability tokens. */
   TOKEN_SECRET: string;
-  /** Optional: if set, POST /api/upload requires this value in `x-upload-token`. */
+  /** If set, POST /api/upload requires this value in `x-upload-token`. */
   UPLOAD_TOKEN?: string;
+  /** Explicit opt-in for running with no upload gate: set to "true" to allow open uploads. */
+  ALLOW_OPEN_UPLOADS?: string;
 }
 
 /** Maximum ciphertext size accepted on upload (100 MB). */
@@ -36,12 +38,29 @@ export const ALLOWED_EXPIRES_IN_SECONDS = new Set<number>([
 export const DOWNLOAD_TOKEN_TTL_SECONDS = 600;
 
 /** PBKDF2 parameters for server-side password hashing. */
-export const PBKDF2_ITERATIONS = 100_000;
+export const PBKDF2_ITERATIONS = 210_000;
+/** Iteration count used by records created before the 2026-12 bump; do not change. */
+export const LEGACY_PBKDF2_ITERATIONS = 100_000;
 export const PBKDF2_SALT_BYTES = 16;
 export const PBKDF2_HASH_BYTES = 32;
 
-/** Number of random bytes used to generate a share id (hex -> 8 chars). */
+/**
+ * Number of random bytes used to generate a share id (hex -> 8 chars).
+ * Memorable by design; enumeration is mitigated by validation + rate limiting,
+ * not by entropy. Do not lower this further, and never derive ids from user input.
+ */
 export const SHARE_ID_BYTES = 4;
+
+/** Best-effort per-IP rate limits (fixed window, backed by KV; eventually consistent). */
+export const VERIFY_RATE_LIMIT = 10;
+export const VERIFY_RATE_LIMIT_WINDOW_SECONDS = 600;
+export const UPLOAD_RATE_LIMIT = 30;
+export const UPLOAD_RATE_LIMIT_WINDOW_SECONDS = 600;
+export const DOWNLOAD_RATE_LIMIT = 60;
+export const DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS = 600;
+
+/** Prefix for the fixed-window rate-limit counter keys; KV TTLs clean them up. */
+export const RATE_LIMIT_KEY_PREFIX = "rl:";
 
 /** KV key prefix for share records. */
 export const SHARE_KEY_PREFIX = "share:";
