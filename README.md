@@ -10,6 +10,10 @@ expiry.
 
 Inspired by [Wormhole.app](https://wormhole.app) and [1time.io](https://1time.io), built small and self-hostable.
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="SafeShare landing page — end-to-end encrypted file sharing" width="720">
+</p>
+
 ## How it works
 
 1. **Upload** — your browser generates an AES-GCM-256 key, encrypts the file and its
